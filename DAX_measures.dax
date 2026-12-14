@@ -1,0 +1,205 @@
+// ============================================================================
+//  INSURANCE RENEWAL DASHBOARD - DAX MEASURES
+//  Create an empty table called  _Measures  (Home > Enter Data > name it, load),
+//  then add each measure below with  Right-click _Measures > New measure.
+//  Tables: Fact_Renewal | Dim_RM | Dim_Product | Dim_Status | Dim_Date | DQ_Issue_Log
+// ============================================================================
+
+// ---------------------------------------------------------------- 1. CORE KPIs
+Total Policies = DISTINCTCOUNT ( Fact_Renewal[POLICY_NUMBER] )
+
+Renewed Policies = CALCULATE ( [Total Policies], Fact_Renewal[STATUS1] = "RENEWED" )
+
+Open Policies = [Total Policies] - [Renewed Policies]
+
+Renewal Rate % = DIVIDE ( [Renewed Policies], [Total Policies] )
+
+Overdue Policies = CALCULATE ( [Total Policies], Fact_Renewal[STATUS1] = "OVERDUE" )
+
+Overdue % = DIVIDE ( [Overdue Policies], [Total Policies] )
+
+Due Policies = CALCULATE ( [Total Policies], Fact_Renewal[STATUS1] = "DUE" )
+
+Upcoming Policies = CALCULATE ( [Total Policies], Fact_Renewal[STATUS1] = "UPCOMING" )
+
+// At risk = not renewed AND renewal date within 30 days (or past) AND no contact in last 30 days
+At-Risk Policies = SUM ( Fact_Renewal[IS_AT_RISK] )
+
+At-Risk % of Open = DIVIDE ( [At-Risk Policies], [Open Policies] )
+
+Due in Next 30 Days =
+CALCULATE (
+    [Total Policies],
+    Fact_Renewal[STATUS1] <> "RENEWED",
+    Fact_Renewal[DAYS_TO_RENEWAL] >= 0,
+    Fact_Renewal[DAYS_TO_RENEWAL] <= 30
+)
+
+// ---------------------------------------------------------------- 2. PREMIUM
+Premium at Renewal (₹ L) = DIVIDE ( SUM ( Fact_Renewal[PREMIUM_AT_RENEWAL] ), 100000 )
+
+New Premium (₹ L) = DIVIDE ( SUM ( Fact_Renewal[NEW_PREMIUM] ), 100000 )
+
+Premium Change (₹ L) = [New Premium (₹ L)] - [Premium at Renewal (₹ L)]
+
+Premium Growth % = DIVIDE ( [Premium Change (₹ L)], [Premium at Renewal (₹ L)] )
+
+Avg PR Ratio = AVERAGE ( Fact_Renewal[PR_RATIO] )
+
+// Premium-weighted PR ratio (big policies count more)
+Weighted PR Ratio = DIVIDE ( SUM ( Fact_Renewal[NEW_PREMIUM] ), SUM ( Fact_Renewal[PREMIUM_AT_RENEWAL] ) )
+
+Renewed Premium (₹ L) = CALCULATE ( [New Premium (₹ L)], Fact_Renewal[STATUS1] = "RENEWED" )
+
+Premium Retention % =
+DIVIDE (
+    CALCULATE ( SUM ( Fact_Renewal[PREMIUM_AT_RENEWAL] ), Fact_Renewal[STATUS1] = "RENEWED" ),
+    SUM ( Fact_Renewal[PREMIUM_AT_RENEWAL] )
+)
+
+Premium at Risk (₹ L) = CALCULATE ( [Premium at Renewal (₹ L)], Fact_Renewal[IS_AT_RISK] = 1 )
+
+Policies With Premium Decrease = CALCULATE ( [Total Policies], Fact_Renewal[PR_RATIO] < 1 )
+
+Premium Decrease % = DIVIDE ( [Policies With Premium Decrease], [Total Policies] )
+
+// ---------------------------------------------------------------- 3. CLIENT CONTACT & RM
+Contacted Policies = SUM ( Fact_Renewal[IS_CONTACTED] )
+
+Contact Coverage % = DIVIDE ( [Contacted Policies], [Total Policies] )
+
+Not Contacted Policies = [Total Policies] - [Contacted Policies]
+
+Uncontacted Open Policies =
+CALCULATE ( [Total Policies], Fact_Renewal[IS_CONTACTED] = 0, Fact_Renewal[STATUS1] <> "RENEWED" )
+
+Avg Days Since Contact = AVERAGE ( Fact_Renewal[DAYS_SINCE_CONTACTED] )
+
+Renewal Rate - Contacted = CALCULATE ( [Renewal Rate %], Fact_Renewal[IS_CONTACTED] = 1 )
+
+Renewal Rate - Not Contacted = CALCULATE ( [Renewal Rate %], Fact_Renewal[IS_CONTACTED] = 0 )
+
+Contact Uplift (pp) = [Renewal Rate - Contacted] - [Renewal Rate - Not Contacted]
+
+Avg Request TAT (hrs) = AVERAGE ( Fact_Renewal[REQUEST_TAT_HOURS] )
+
+Escalated Policies = CALCULATE ( [Total Policies], Fact_Renewal[TRACKER_STATUS] = "ESCALATED" )
+
+Not Renewed (Tracker) = CALCULATE ( [Total Policies], Fact_Renewal[TRACKER_STATUS] = "NOT RENEWED" )
+
+Renewal Rate vs Company =
+[Renewal Rate %] - CALCULATE ( [Renewal Rate %], REMOVEFILTERS ( Dim_RM ) )
+
+RM Rank (Renewal Rate) =
+IF (
+    NOT ISBLANK ( [Total Policies] ),
+    RANKX ( ALLSELECTED ( Dim_RM[RELATIONSHIP_MANAGER] ), [Renewal Rate %], , DESC, DENSE )
+)
+
+// What-if parameter for the target line (Modeling > New parameter, or use DAX below)
+//   Target Renewal Rate = GENERATESERIES ( 0.15, 0.50, 0.01 )          <- calculated table
+Target Renewal Rate Value = SELECTEDVALUE ( 'Target Renewal Rate'[Target Renewal Rate], 0.30 )
+
+RM Tier =
+VAR rr = [Renewal Rate %]
+VAR tgt = [Target Renewal Rate Value]
+RETURN
+    SWITCH (
+        TRUE (),
+        ISBLANK ( rr ), BLANK (),
+        rr >= tgt, "On target",
+        rr >= tgt - 0.03, "Watch",
+        "Below target"
+    )
+
+Renewal Rate Color =   // use in Conditional formatting > Format by: Field value
+VAR rr = [Renewal Rate %]
+VAR tgt = [Target Renewal Rate Value]
+RETURN
+    SWITCH (
+        TRUE (),
+        ISBLANK ( rr ), "#BDBDBD",
+        rr >= tgt, "#2E9E6B",
+        rr >= tgt - 0.03, "#F2A541",
+        "#D1495B"
+    )
+
+// ---------------------------------------------------------------- 4. TIME (Dim_Date -> RENEWAL_DATE)
+Renewal Rate MoM Change (pp) =
+VAR cur = [Renewal Rate %]
+VAR prev = CALCULATE ( [Renewal Rate %], DATEADD ( Dim_Date[DATE], -1, MONTH ) )
+RETURN IF ( NOT ISBLANK ( prev ), cur - prev )
+
+Cumulative Renewed =
+CALCULATE (
+    [Renewed Policies],
+    FILTER ( ALL ( Dim_Date[DATE] ), Dim_Date[DATE] <= MAX ( Dim_Date[DATE] ) )
+)
+
+// Uses the INACTIVE relationship Fact_Renewal[CLIENT_CONTACTED_DATE] -> Dim_Date[DATE]
+Contacts Made (by contact date) =
+CALCULATE ( [Contacted Policies], USERELATIONSHIP ( Fact_Renewal[CLIENT_CONTACTED_DATE], Dim_Date[DATE] ) )
+
+As-Of Date = CALCULATE ( MAX ( Dim_Date[DATE] ), Dim_Date[IS_PAST_AS_OF] = 1, ALL ( Dim_Date ) )
+
+// ---------------------------------------------------------------- 5. DATA QUALITY (DQ_Issue_Log + Fact flags)
+Data Defect Issues =
+CALCULATE (
+    COUNTROWS ( DQ_Issue_Log ),
+    DQ_Issue_Log[ISSUE_CATEGORY] = "Data defect",
+    DQ_Issue_Log[SEVERITY] <> "Info"
+)
+
+Rule Conflict Issues =
+CALCULATE (
+    COUNTROWS ( DQ_Issue_Log ),
+    DQ_Issue_Log[ISSUE_CATEGORY] = "Business rule / cross-table",
+    DQ_Issue_Log[SEVERITY] <> "Info"
+)
+
+High Severity Issues = CALCULATE ( COUNTROWS ( DQ_Issue_Log ), DQ_Issue_Log[SEVERITY] = "High" )
+
+Policies With Data Defect = SUM ( Fact_Renewal[HAS_DQ_ISSUE] )
+
+Clean Record % = 1 - DIVIDE ( [Policies With Data Defect], [Total Policies] )
+
+Policies With Rule Conflict = SUM ( Fact_Renewal[HAS_RULE_CONFLICT] )
+
+Invalid / Missing Email % = DIVIDE ( CALCULATE ( [Total Policies], Fact_Renewal[EMAIL_VALID] = 0 ), [Total Policies] )
+
+Invalid Phone % = DIVIDE ( CALCULATE ( [Total Policies], Fact_Renewal[PHONE_VALID] = 0 ), [Total Policies] )
+
+Request-Log RM Mismatch % = DIVIDE ( SUM ( Fact_Renewal[RM_MISMATCH_T1_T4] ), [Total Policies] )
+
+Duplicates Removed =
+CALCULATE ( COUNTROWS ( DQ_Issue_Log ), DQ_Issue_Log[ISSUE] IN { "Exact duplicate row", "Duplicate key, conflicting values" } )
+
+Invalid PR Ratios Fixed =
+CALCULATE ( COUNTROWS ( DQ_Issue_Log ), DQ_Issue_Log[ISSUE] = "PR_RATIO outside valid range 0-5" )
+
+// ---------------------------------------------------------------- 6. DYNAMIC METRIC SWITCH (calculated table + measure)
+Metric Selector =
+DATATABLE (
+    "Metric", STRING,
+    { { "Renewal Rate %" }, { "Overdue %" }, { "At-Risk % of Open" }, { "Contact Coverage %" }, { "Premium Retention %" } }
+)
+
+Selected Metric =
+SWITCH (
+    SELECTEDVALUE ( 'Metric Selector'[Metric], "Renewal Rate %" ),
+    "Renewal Rate %", [Renewal Rate %],
+    "Overdue %", [Overdue %],
+    "At-Risk % of Open", [At-Risk % of Open],
+    "Contact Coverage %", [Contact Coverage %],
+    "Premium Retention %", [Premium Retention %]
+)
+// Format Selected Metric as Percentage (0.0%).
+
+// ---------------------------------------------------------------- 7. DYNAMIC TITLES (visual title > fx > Field value)
+Region Title =
+"Renewal rate - " &
+IF ( ISFILTERED ( Dim_RM[REGION] ), CONCATENATEX ( VALUES ( Dim_RM[REGION] ), Dim_RM[REGION], ", " ), "All regions" )
+
+Selected Metric Title = SELECTEDVALUE ( 'Metric Selector'[Metric], "Renewal Rate %" ) & " by region"
+
+Snapshot Label = "Data as of " & FORMAT ( [As-Of Date], "dd mmm yyyy" )

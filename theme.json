@@ -1,0 +1,27 @@
+{
+  "name": "Insurance Renewal Theme",
+  "dataColors": ["#0B2545", "#13A89E", "#F2A541", "#D1495B", "#6C8EAD", "#8D6A9F", "#5B8E7D", "#B8B8B8"],
+  "background": "#FFFFFF",
+  "foreground": "#1F2937",
+  "tableAccent": "#0B2545",
+  "good": "#2E9E6B",
+  "neutral": "#F2A541",
+  "bad": "#D1495B",
+  "maximum": "#0B2545",
+  "center": "#F2A541",
+  "minimum": "#D1495B",
+  "textClasses": {
+    "title": {"fontFace": "Segoe UI Semibold", "fontSize": 14, "color": "#0B2545"},
+    "label": {"fontFace": "Segoe UI", "fontSize": 10, "color": "#374151"},
+    "callout": {"fontFace": "Segoe UI Semibold", "fontSize": 28, "color": "#0B2545"},
+    "header": {"fontFace": "Segoe UI Semibold", "fontSize": 12, "color": "#0B2545"}
+  },
+  "visualStyles": {
+    "*": {"*": {
+      "border": [{"show": true, "color": {"solid": {"color": "#E5E7EB"}}, "radius": 6}],
+      "background": [{"show": true, "color": {"solid": {"color": "#FFFFFF"}}}],
+      "title": [{"show": true, "fontColor": {"solid": {"color": "#0B2545"}}, "fontSize": 12}]
+    }},
+    "page": {"*": {"background": [{"color": {"solid": {"color": "#F3F5F8"}}, "transparency": 0}]}}
+  }
+}
